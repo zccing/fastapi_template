@@ -39,7 +39,7 @@ if settings.SENTRY_DSN:
     )
 
 app = FastAPI(
-    title="FastAPI Template API",
+    title="API",
     version=settings.APP_VERSION,
     root_path=settings.ROOT_PATH,
     openapi_url="/openapi.json" if settings.ENVIRONMENT.is_debug else None,

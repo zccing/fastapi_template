@@ -1,0 +1,3 @@
+interface:
+  display_name: "FastAPI Best Practices"
+  short_description: "Production FastAPI conventions for domain-first services"

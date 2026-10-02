@@ -1,5 +1,5 @@
 name: Bug report
-description: 报告可复现的模板行为问题
+description: 报告可复现的问题
 title: "[Bug]: "
 body:
   - type: markdown

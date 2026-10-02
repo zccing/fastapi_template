@@ -1,7 +1,6 @@
 [project]
-name = "fastapi-template"
+name = "app"
 version = "0.1.0"
-description = "Minimal, production-minded FastAPI backend template"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.14"

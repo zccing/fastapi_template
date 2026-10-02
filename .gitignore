@@ -96,7 +96,7 @@ ipython_config.py
 #   install all needed dependencies.
 Pipfile.lock
 
-# The template resolves current compatible dependencies; generated applications should track it.
+# Remove this entry to version the lockfile for reproducible deployments.
 uv.lock
 
 # poetry
