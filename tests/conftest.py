@@ -35,6 +35,10 @@ def pytest_configure(config: pytest.Config) -> None:
     """确保新增应用配置时必须同步提供隔离的测试值。"""
 
     config.add_cleanup(_database_dir.cleanup)
+    # Pydantic 默认忽略大小写，不能让同名的小写变量覆盖测试配置。
+    for key in tuple(os.environ):
+        if key.upper() in TEST_ENVIRONMENT and key not in TEST_ENVIRONMENT:
+            del os.environ[key]
     os.environ.update(TEST_ENVIRONMENT)
     # 首次导入会立即创建 settings，在空目录中完成，避免解析本机 .env。
     with chdir(_database_dir.name):

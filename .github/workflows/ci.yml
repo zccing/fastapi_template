@@ -80,4 +80,5 @@ jobs:
           uv run --locked alembic check
 
       - name: Run all tests with both backends
-        run: TEST_POSTGRES_URL="$DATABASE_ASYNC_URL" uv run --locked pytest -q
+        # 同时传入大小写不同的环境变量，验证 pytest 不继承本机配置。
+        run: environment=LOCAL TEST_POSTGRES_URL="$DATABASE_ASYNC_URL" uv run --locked pytest -q

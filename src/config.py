@@ -1,15 +1,29 @@
 """从环境变量和工作目录的 .env 加载应用配置。"""
 
 import re
-from typing import Self
+from typing import Annotated, Literal, Self
 
-from pydantic import AnyHttpUrl, Field, field_validator, model_validator
+from pydantic import AnyHttpUrl, BaseModel, Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sentry_sdk.utils import Dsn
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
 from src.constants import Environment
+
+# HTTP 字段名只能使用 ASCII token 字符。
+HeaderName = Annotated[str, Field(pattern=r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")]
+
+
+class _PostgresOptions(BaseModel, extra="forbid", hide_input_in_errors=True):
+    """只允许驱动能从 URL 读取且不会覆盖连接目标的参数。"""
+
+    ssl: Literal["disable", "allow", "prefer", "require", "verify-ca", "verify-full"] | None = None
+    command_timeout: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    prepared_statement_cache_size: str | None = Field(default=None, pattern=r"^[0-9]+$")
+    target_session_attrs: (
+        Literal["any", "primary", "standby", "prefer-standby", "read-write", "read-only"] | None
+    ) = None
 
 
 class CustomBaseSettings(BaseSettings):
@@ -36,11 +50,22 @@ class Config(CustomBaseSettings):
 
     CORS_ORIGINS: tuple[str, ...] = ()
     CORS_ORIGINS_REGEX: str | None = None
-    CORS_HEADERS: tuple[str, ...] = ("Content-Type", "Authorization", "X-API-Key")
+    CORS_HEADERS: tuple[HeaderName, ...] = ("Content-Type", "Authorization", "X-API-Key")
     CORS_ALLOW_CREDENTIALS: bool = False
 
     APP_VERSION: str = Field(default="0.1.0", min_length=1)
-    ROOT_PATH: str = Field(default="", pattern=r"^$|^/[^/\s]+(?:/[^/\s]+)*$")
+    ROOT_PATH: str = ""
+
+    @field_validator("ROOT_PATH")
+    @classmethod
+    def validate_root_path(cls, value: str) -> str:
+        if not value:
+            return value
+        if not value.startswith("/") or any(
+            part in ("", ".", "..") or re.search(r"[\s?#\\]", part) for part in value[1:].split("/")
+        ):
+            raise ValueError("ROOT_PATH must be a path prefix without a trailing slash")
+        return value
 
     @field_validator("DATABASE_ASYNC_URL")
     @classmethod
@@ -57,6 +82,13 @@ class Config(CustomBaseSettings):
                 raise ValueError("PostgreSQL URL must include a host")
             if url.port is not None and not 0 < url.port <= 65535:
                 raise ValueError("PostgreSQL port must be between 1 and 65535")
+            if not url.database:
+                raise ValueError("PostgreSQL URL must include a database")
+            # SQLAlchemy 会用查询参数覆盖主机、端口等信息，并转发给 asyncpg。
+            try:
+                _PostgresOptions.model_validate(url.query)
+            except ValidationError:
+                raise ValueError("Invalid or unsupported PostgreSQL URL options") from None
         elif url.drivername == "sqlite+aiosqlite":
             authority = (url.username, url.password, url.host, url.port)
             if (
@@ -103,16 +135,10 @@ class Config(CustomBaseSettings):
                 normalized.append(origin)
                 continue
 
-            url = AnyHttpUrl(origin)
-            if (
-                url.username is not None
-                or url.password is not None
-                or url.path != "/"
-                or url.query is not None
-                or url.fragment is not None
-            ):
+            # AnyHttpUrl 会先消解 /.. 等路径，必须先检查原始输入。
+            if not re.fullmatch(r"https?://[^/\\?#@*\s]+/?", origin, re.IGNORECASE):
                 raise ValueError("CORS origin must contain only scheme, host, and optional port")
-
+            url = AnyHttpUrl(origin)
             normalized.append(str(url).removesuffix("/"))
 
         return tuple(dict.fromkeys(normalized))

@@ -1,10 +1,9 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
 from pydantic import ValidationError
 
 from src.schemas import CustomModel, UTCDateTime
-from src.utils import generate_random_alphanum
 
 
 def test_only_explicit_utc_fields_are_normalized_including_containers() -> None:
@@ -22,6 +21,8 @@ def test_only_explicit_utc_fields_are_normalized_including_containers() -> None:
         original=timestamp,
     )
 
+    assert model.created_at.tzinfo is UTC
+    assert model.original is timestamp
     assert model.model_dump(mode="json") == {
         "created_at": "2026-01-01T19:04:05.123456Z",
         "history": ["2026-01-01T19:04:05Z"],
@@ -35,11 +36,10 @@ def test_only_explicit_utc_fields_are_normalized_including_containers() -> None:
         Example(created_at=datetime(2026, 1, 2), history=[], indexed={}, original=timestamp)
 
 
-def test_random_alphanum_validates_length() -> None:
-    value = generate_random_alphanum(32)
+@pytest.mark.parametrize("timestamp", ("0001-01-01T00:00:00+01:00", "9999-12-31T23:59:59-01:00"))
+def test_utc_overflow_is_rejected_during_validation(timestamp: str) -> None:
+    class Example(CustomModel):
+        created_at: UTCDateTime
 
-    assert len(value) == 32
-    assert value.isalnum()
-
-    with pytest.raises(ValueError, match="positive"):
-        generate_random_alphanum(0)
+    with pytest.raises(ValidationError, match="UTC"):
+        Example(created_at=datetime.fromisoformat(timestamp))

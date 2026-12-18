@@ -10,11 +10,62 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src import database
 from src.config import Config, settings
 from src.constants import Environment
+from src.exceptions import BadRequest, DomainError, NotFound, PermissionDenied
 from src.main import app, create_app
 
 
 def http_client(application: FastAPI) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=application), base_url="http://test")
+
+
+@pytest.mark.parametrize(
+    ("error", "status_code", "code", "message"),
+    [
+        (DomainError(), 500, "server_error", "Server error"),
+        (BadRequest(), 400, "bad_request", "Bad request"),
+        (BadRequest(detail="Invalid state"), 400, "bad_request", "Invalid state"),
+        (PermissionDenied(), 403, "permission_denied", "Permission denied"),
+        (NotFound(), 404, "not_found", "Resource not found"),
+    ],
+)
+async def test_shared_errors_have_stable_codes(
+    error: DomainError, status_code: int, code: str, message: str
+) -> None:
+    application = create_app(settings)
+
+    async def example() -> None:
+        raise error
+
+    application.add_api_route("/example", example)
+    async with http_client(application) as client:
+        response = await client.get("/example")
+    assert response.status_code == status_code
+    assert response.json() == {"detail": {"code": code, "message": message}}
+
+
+async def test_domain_error_inherits_status_and_hides_cause() -> None:
+    class ItemNotFound(NotFound):
+        CODE = "item_not_found"
+        DETAIL = "Item not found"
+
+    application = create_app(settings)
+
+    async def read_item(item_id: int) -> None:
+        raise ItemNotFound(headers={"Cache-Control": "no-store"}) from ValueError("internal")
+
+    application.add_api_route("/items/{item_id}", read_item)
+    async with http_client(application) as client:
+        missing = await client.get("/items/1")
+        invalid = await client.get("/items/invalid")
+        unknown = await client.get("/unknown")
+
+    assert missing.status_code == 404
+    assert missing.headers["cache-control"] == "no-store"
+    assert missing.json() == {"detail": {"code": "item_not_found", "message": "Item not found"}}
+    assert invalid.status_code == 422
+    assert isinstance(invalid.json()["detail"], list)
+    assert unknown.status_code == 404
+    assert isinstance(unknown.json()["detail"], str)
 
 
 async def test_ready_allows_configured_origin_only(client: httpx.AsyncClient) -> None:

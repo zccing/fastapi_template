@@ -69,13 +69,16 @@ def test_invalid_sentry_dsn_fails_before_sdk_initialization(dsn: str) -> None:
     assert "example-key" not in str(exc.value)
 
 
-@pytest.mark.parametrize("root_path", ("v1", "/v1/", "/v1//items", "/v 1"))
+@pytest.mark.parametrize(
+    "root_path", ("v1", "/v1/", "/v1//items", "/v 1", "/gateway?x", "/a#b", "/a\\b", "/a/..")
+)
 def test_config_rejects_invalid_root_path(root_path: str) -> None:
     with pytest.raises(ValidationError, match="ROOT_PATH"):
         Config.model_validate({"ROOT_PATH": root_path})
 
 
 def test_environment_must_be_selected_explicitly(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert settings.ENVIRONMENT is Environment.TESTING
     monkeypatch.delenv("ENVIRONMENT")
 
     with pytest.raises(ValidationError, match="ENVIRONMENT"):
@@ -93,8 +96,19 @@ def test_environment_must_be_selected_explicitly(monkeypatch: pytest.MonkeyPatch
         "sqlite+aiosqlite://user:password@/db.sqlite3",
         "sqlite+aiosqlite:///",
         "postgresql+asyncpg:///app",
+        "postgresql+asyncpg://localhost",
         "postgresql+asyncpg://localhost:not-a-port/app",
         "postgresql+asyncpg://localhost:65536/app",
+        "postgresql+asyncpg://localhost/app?host=other.invalid",
+        "postgresql+asyncpg://localhost/app?port=70000",
+        "postgresql+asyncpg://localhost/app?database=other",
+        "postgresql+asyncpg://localhost/app?dsn=other",
+        "postgresql+asyncpg://localhost/app?sslmode=require",
+        "postgresql+asyncpg://localhost/app?ssl=unknown",
+        "postgresql+asyncpg://localhost/app?ssl=disable&ssl=require",
+        "postgresql+asyncpg://localhost/app?command_timeout=0",
+        "postgresql+asyncpg://localhost/app?target_session_attrs=unknown",
+        "postgresql+asyncpg://localhost/app?prepared_statement_cache_size=-1",
         "not-a-url",
     ),
 )
@@ -149,6 +163,10 @@ def test_config_normalizes_cors_origins() -> None:
         "ftp://example.com",
         "https://user:password@example.com",
         "https://example.com/path",
+        "https://example.com/path/..",
+        "https://example.com/%2e",
+        "https:example.com",
+        "https://*.example.com",
         "https://example.com?query=value",
         "https://example.com#fragment",
     ),
@@ -158,12 +176,27 @@ def test_config_rejects_invalid_cors_origin(origin: str) -> None:
         Config.model_validate({"CORS_ORIGINS": (origin,)})
 
 
+@pytest.mark.parametrize("header", ("", "X-中文", "X Bad", "X:Bad", "X\nBad"))
+def test_config_checks_cors_header_names(header: str) -> None:
+    with pytest.raises(ValidationError, match="CORS_HEADERS"):
+        Config.model_validate({"CORS_HEADERS": (header,)})
+
+
+def test_config_accepts_custom_headers_and_proxy_prefix() -> None:
+    headers = ("X-Trace_ID", "X-Client.Version")
+    config = Config.model_validate({"CORS_HEADERS": headers, "ROOT_PATH": "/gateway/api-v1"})
+    assert config.CORS_HEADERS == headers
+    assert config.ROOT_PATH == "/gateway/api-v1"
+
+
 @pytest.mark.parametrize(
     "database_url",
     (
         "sqlite+aiosqlite:///../data/数据库 with spaces.db",
         "sqlite+aiosqlite:////tmp/link/../app.db",
         "postgresql+asyncpg://app:sample%40value@localhost/app",
+        "postgresql+asyncpg://localhost:5432/app?ssl=require&prepared_statement_cache_size=0",
+        "postgresql+asyncpg://localhost/app?command_timeout=2.5&target_session_attrs=primary",
     ),
 )
 def test_database_url_preserves_driver_path(database_url: str) -> None:

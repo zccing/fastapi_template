@@ -9,26 +9,26 @@
 | `models.py` | 定义 [`Item(Base)`](../src/models.py)，映射到 `item` 表。字段为整数主键 `id`、`name`（`String(100)`）和 `created_at`。 |
 | `schemas.py` | 请求和响应分别继承 [CustomModel](../src/schemas.py)。`ItemCreate` 只接受 `name`，去首尾空白后限 1 到 100 字符。`ItemResponse` 返回三列，时间用 `UTCDateTime`。 |
 | `service.py` | 创建时写入 `datetime.now(UTC)` 并提交。查询用 `await session.get(Item, item_id)`，查不到就 `raise ItemNotFound`。 |
-| `dependencies.py` | 用 [DBSession](../src/database.py) 调用查询服务。用 `Annotated[int, Path(gt=0)]` 限制 ID 为正整数。 |
+| `dependencies.py` | 用 [DBSession](../src/database.py) 调用查询服务。用 `Annotated[int, Path(gt=0, le=2_147_483_647)]` 限制 ID，避免 PostgreSQL 整数溢出。 |
 | `router.py` | 用 `APIRouter(prefix="/items", tags=["items"])`。POST 接收 `ItemCreate` 和 `DBSession`，设 `status_code=201`。GET 使用查询依赖。两者都设 `response_model=ItemResponse`。 |
 
 `created_at` 用 `UTCDateTimeType()`，数据库存无时区的 UTC 时间。接入旧表先核对时区，直接写 SQL 和设置列默认值时也要用 UTC。
 
-## 处理查询错误
+## 接入公共错误处理
 
-在 `service.py` 定义 `ItemNotFound(Exception)`。在 `dependencies.py` 的查询依赖里把它转成 404。
+在 `src/items/exceptions.py` 继承[公共异常](../src/exceptions.py)。`create_app()` 会把 `NotFound` 的子类统一映射为 404。
 
 ```python
-async def existing_item(item_id: Annotated[int, Path(gt=0)], session: DBSession) -> Item:
-    try:
-        return await service.get_item(session, item_id)
-    except service.ItemNotFound as exc:
-        raise HTTPException(status_code=404, detail=ItemError().model_dump()) from exc
+from src.exceptions import NotFound
+
+
+class ItemNotFound(NotFound):
+    CODE = "item_not_found"
+    DETAIL = "Item not found"
 ```
 
-在 `schemas.py` 定义 `ItemError`，默认值为 `code="item_not_found"` 和 `message="Item not found"`。
-用 `ItemErrorResponse` 包装 `detail: ItemError`，GET 路由声明 `responses={404: {"model": ItemErrorResponse}}`。
-客户端按 `detail.code` 判断错误。
+GET 路由从 `src.schemas` 导入 `ErrorResponse`，用 `responses={404: {"model": ErrorResponse}}` 声明响应。
+客户端按 `detail.code` 判断错误，`detail.message` 只用于展示。未知路径的 404 和参数校验的 422 保留[框架格式](../tests/test_app.py)。
 
 ## 注册和验收
 
@@ -41,4 +41,4 @@ async def existing_item(item_id: Annotated[int, Path(gt=0)], session: DBSession)
 | `POST /items`，正文 `{"name":"Notebook"}` | 201，返回 `id`、`name` 和以 `Z` 结尾的 `created_at` |
 | `GET /items/{item_id}`，使用刚返回的 ID | 200，响应与创建时一致 |
 | 查询范围内不存在的 ID | 404，`detail.code` 为 `item_not_found` |
-| 创建时名称全为空格，或查询 ID 为 `0` | 422 |
+| 创建时名称全为空格，或查询 ID 为 `0`、`2147483648` | 422 |

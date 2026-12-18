@@ -30,8 +30,8 @@ TEST_POSTGRES_URL=postgresql+asyncpg://app:app@localhost:5432/app_test uv run py
 | `db_session` | 准备数据、串行 Service 测试 | 与请求共享外层事务，提交只释放保存点 |
 | `database_engine` | 并发、锁、跨连接提交 | 自建连接和事务，自行清理测试数据 |
 
-- `client` 和 `db_session` 自动建表，结束后回滚外层事务。迁移需单独验证。
-- 复用应用的引擎配置。PostgreSQL 类型、JSON、锁和并发语义用真实 PostgreSQL 验证。
+- `client` 和 `db_session` 自动建表，结束后回滚外层事务。[迁移测试](tests/test_migrations.py)要独立从空库升级，对照应用加载的模型验表。
+- 复用应用的引擎配置。跨事务测试遇到同名表就失败，只清理本次创建的表。PostgreSQL 类型、JSON、锁和并发语义用真实 PostgreSQL 验证。
 - 测启动或退出资源时显式进入 lifespan。fixture 只恢复自己修改的依赖覆盖。
 
 ## 数据库迁移
@@ -56,7 +56,8 @@ uv run alembic upgrade head
 uv run alembic check
 ```
 
-有回退风险时，在临时库验证回退和重新升级。不可逆迁移需说明影响、前提和恢复方案。
+SQLite 在线迁移在同一事务内检查外键，失败时整批回滚。禁止在迁移脚本中手动提交。
+有回退风险时验证回退和重新升级。不可逆迁移需说明影响、前提和恢复方案。
 
 ## 提交改动
 

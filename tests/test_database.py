@@ -6,7 +6,7 @@ from typing import get_args
 
 import pytest
 from sqlalchemy import Column, Index, Integer, MetaData, Table, insert, select, text
-from sqlalchemy.exc import StatementError
+from sqlalchemy.exc import DBAPIError, StatementError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 import src.database as database
@@ -17,15 +17,29 @@ from src.schemas import CustomModel, UTCDateTime
 
 
 @asynccontextmanager
-async def temporary_tables(engine: AsyncEngine, metadata: MetaData) -> AsyncGenerator[None]:
-    """为跨事务测试建表，结束后清理。"""
+async def temporary_table(engine: AsyncEngine, table: Table) -> AsyncGenerator[None]:
+    """同名表存在时直接失败，只有本次建表成功才负责清理。"""
     async with engine.begin() as connection:
-        await connection.run_sync(metadata.create_all)
+        await connection.run_sync(table.create, checkfirst=False)
     try:
         yield
     finally:
         async with engine.begin() as connection:
-            await connection.run_sync(metadata.drop_all)
+            await connection.run_sync(table.drop)
+
+
+async def test_temporary_table_refuses_existing_table(database_engine: AsyncEngine) -> None:
+    table = Table("template_test_collision", MetaData(), Column("id", Integer, primary_key=True))
+    async with temporary_table(database_engine, table):
+        async with database_engine.begin() as connection:
+            await connection.execute(insert(table).values(id=1))
+
+        with pytest.raises(DBAPIError):
+            async with temporary_table(database_engine, table):
+                pytest.fail("Existing table was reused")
+
+        async with database_engine.connect() as connection:
+            assert await connection.scalar(select(table.c.id)) == 1
 
 
 def test_indexes_sharing_first_column_have_distinct_names() -> None:
@@ -45,7 +59,7 @@ async def test_utc_column_round_trip(database_engine: AsyncEngine) -> None:
 
     table = Table("template_test_time", MetaData(), Column("created_at", UTCDateTimeType()))
     original = datetime.fromisoformat("2026-01-01T01:00:00.123456+08:00")
-    async with temporary_tables(database_engine, table.metadata):
+    async with temporary_table(database_engine, table):
         async with database_engine.begin() as connection:
             await connection.execute(insert(table).values(created_at=original))
 
@@ -67,7 +81,7 @@ async def test_db_session_commit_is_explicit_and_uncommitted_changes_roll_back(
     monkeypatch.setattr(database, "SessionFactory", session_factory)
     table = Table("template_test_item", MetaData(), Column("id", Integer, primary_key=True))
 
-    async with temporary_tables(database_engine, table.metadata):
+    async with temporary_table(database_engine, table):
         dependency_context = asynccontextmanager(database.get_db_session)
         async with dependency_context() as session:
             await session.execute(insert(table).values(id=1))

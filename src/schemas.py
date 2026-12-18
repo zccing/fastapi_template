@@ -1,24 +1,13 @@
 """Pydantic 模型基础类和显式 UTC 时间类型。"""
 
-from datetime import datetime
 from typing import Annotated
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, PlainSerializer, WithJsonSchema
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict
 
 from src.utils import to_utc
 
-
-def datetime_to_utc_str(value: datetime) -> str:
-    """按 ISO 8601 输出 UTC 时间，保留微秒。"""
-    return to_utc(value).isoformat().replace("+00:00", "Z")
-
-
-UTCDateTime = Annotated[
-    AwareDatetime,
-    PlainSerializer(datetime_to_utc_str, return_type=str, when_used="json"),
-    WithJsonSchema({"type": "string", "format": "date-time"}, mode="serialization"),
-]
-"""必须携带时区，并在 JSON 中序列化为 UTC ``Z`` 格式的时间类型。"""
+UTCDateTime = Annotated[AwareDatetime, AfterValidator(to_utc)]
+"""校验时转为 UTC 并检查范围，JSON 使用 Pydantic 原生的 Z 格式。"""
 
 
 class CustomModel(BaseModel):
@@ -28,3 +17,14 @@ class CustomModel(BaseModel):
         validate_by_name=True,
         validate_by_alias=True,
     )
+
+
+class ErrorDetail(CustomModel):
+    code: str
+    message: str
+
+
+class ErrorResponse(CustomModel):
+    """业务异常的公共响应结构。"""
+
+    detail: ErrorDetail

@@ -45,7 +45,20 @@ async def run_online() -> None:
     engine = create_async_engine(settings.DATABASE_ASYNC_URL, poolclass=pool.NullPool)
     try:
         async with engine.connect() as connection:
-            await connection.run_sync(run_migrations)
+            if connection.dialect.name != "sqlite":
+                await connection.run_sync(run_migrations)
+                return
+
+            # SQLite 批量改表需要临时重建表。显式 BEGIN 让 DDL、数据和版本号一起回滚，
+            # 在提交前统一检查外键，避免重建过程中误触发级联删除。
+            async with connection.begin():
+                await connection.exec_driver_sql("BEGIN")
+                await connection.run_sync(run_migrations)
+                violation = await connection.exec_driver_sql(
+                    "SELECT 1 FROM pragma_foreign_key_check LIMIT 1"
+                )
+                if violation.first() is not None:
+                    raise RuntimeError("SQLite foreign key check failed")
     finally:
         await engine.dispose()
 

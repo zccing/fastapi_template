@@ -27,12 +27,12 @@ env/
 *.sqlite-*
 *.sqlite3-*
 *.db-*
-data/
-logs/
+/data/
+/logs/
 *.log
 *.pid
-tmp/
-reference/
+/tmp/
+/reference/
 
 # 测试、检查和编辑器
 .cache/
