@@ -30,12 +30,15 @@ TEST_POSTGRES_URL=postgresql+asyncpg://app:app@localhost:5432/app_test uv run py
 | `db_session` | 准备数据、串行 Service 测试 | 与请求共享外层事务，提交只释放保存点 |
 | `database_engine` | 并发、锁、跨连接提交 | 自建连接和事务，自行清理测试数据 |
 
-`client` 和 `db_session` 自动建表，测试结束后回滚外层事务。迁移需单独验证。
+- `client` 和 `db_session` 自动建表，结束后回滚外层事务。迁移需单独验证。
+- 复用应用的引擎配置。PostgreSQL 类型、JSON、锁和并发语义用真实 PostgreSQL 验证。
+- 测启动或退出资源时显式进入 lifespan。fixture 只恢复自己修改的依赖覆盖。
 
 ## 数据库迁移
 
 先按[授权约定](AGENTS.md#数据库与迁移)确认 `DATABASE_ASYNC_URL` 指向可丢弃的本地库，并应用已有迁移。
-生成迁移前，在 [alembic/env.py](alembic/env.py) 注册新模型，如 `from src.items.models import Item as Item`。
+模型继承 [Base](src/models.py)，沿用 `DB_NAMING_CONVENTION` 和 Alembic 批量迁移。
+生成前在 [alembic/env.py](alembic/env.py) 注册新模型，如 `from src.items.models import Item as Item`。
 
 ```shell
 uv run alembic revision --autogenerate -m "create item table"
@@ -43,6 +46,7 @@ uv run alembic revision --autogenerate -m "create item table"
 
 - 核对 `upgrade()` 和 `downgrade()` 中的表、列、索引、约束和默认值。
 - 复合索引和约束按列顺序命名。为同列的多个索引和 `CheckConstraint` 显式命名。升级旧模板时核对原名。
+- `UTCDateTimeType()` 应生成 `sa.DateTime()`，迁移脚本不导入应用自定义类型。
 - 保留文件名中的 revision ID，不修改已执行的迁移。
 
 模型或迁移有改动时，在 SQLite 和 PostgreSQL 临时库各执行一次。
