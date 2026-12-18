@@ -1,11 +1,14 @@
 """SQLAlchemy 异步引擎、Session 工厂和 FastAPI 数据库依赖。"""
 
+import asyncio
 from collections.abc import AsyncGenerator
 from typing import Annotated
 
+from asyncpg import PostgresError  # pyright: ignore[reportMissingTypeStubs]
 from fastapi import Depends
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.engine.interfaces import DBAPIConnection
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -49,19 +52,21 @@ SessionFactory = async_sessionmaker(engine, expire_on_commit=False)
 
 
 async def get_db_session() -> AsyncGenerator[AsyncSession]:
-    """提供路径操作作用域的 Session；写事务由领域顶层 Service 显式提交。
-
-    Yields:
-        由本依赖负责关闭的 SQLAlchemy 异步 Session。
-    """
+    """请求处理后关闭 Session，写事务由顶层 Service 提交。"""
     async with SessionFactory() as session:
         yield session
 
 
-DBSession = Annotated[
-    AsyncSession,
-    Depends(get_db_session, scope="function"),
-]
+DBSession = Annotated[AsyncSession, Depends(get_db_session, scope="function")]
+
+
+async def database_is_ready(session: AsyncSession) -> bool:
+    """限制获取连接和查询的总时间。建连失败时 asyncpg 可能直接抛出驱动异常。"""
+    try:
+        async with asyncio.timeout(2):
+            return await session.scalar(text("SELECT 1")) == 1
+    except OSError, PostgresError, SQLAlchemyError:
+        return False
 
 
 async def close_database() -> None:

@@ -1,95 +1,56 @@
-"""Alembic 的异步迁移环境。
-
-在线迁移使用 ``async_engine_from_config`` 创建异步引擎，再通过
-``AsyncConnection.run_sync`` 运行 Alembic 的同步迁移上下文；因此应用只需要
-维护一个 ``DATABASE_ASYNC_URL`` 配置。
-"""
+"""在线迁移使用临时异步引擎，离线模式只生成 SQL。"""
 
 import asyncio
 from logging.config import fileConfig
+from typing import Literal
 
 from sqlalchemy import Connection, pool
-from sqlalchemy.ext.asyncio import async_engine_from_config
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import context
 from src.config import settings
-from src.models import Base
+from src.models import Base, UTCDateTimeType
 
-# 新增领域模型后，应在这里显式导入对应 models 模块，使 Table 注册到 Base.metadata。
-# 不使用动态扫描，避免生成迁移时导入并执行无关模块。
+# 在这里显式注册领域模型，例如 from src.items.models import Item as Item。
 
-config = context.config
-
-if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
-
-target_metadata = Base.metadata
-
-# ConfigParser 使用百分号插值，连接密码中出现百分号时需要先进行转义。
-config.set_main_option(
-    "sqlalchemy.url",
-    settings.DATABASE_ASYNC_URL.replace("%", "%%"),
-)
+if context.config.config_file_name is not None:
+    fileConfig(context.config.config_file_name)
 
 
-def do_run_migrations(connection: Connection) -> None:
-    """在迁移上下文中执行一组同步迁移操作。
+def render_item(kind: str, obj: object, _context: object) -> str | Literal[False]:
+    """历史迁移只引用 SQLAlchemy 类型，避免依赖应用代码。"""
+    if kind == "type" and isinstance(obj, UTCDateTimeType):
+        return "sa.DateTime()"
+    return False
 
-    Args:
-        connection: 由异步连接通过 ``run_sync`` 提供的同步适配连接。
-    """
 
+def run_migrations(connection: Connection | None = None) -> None:
+    offline = connection is None
     context.configure(
         connection=connection,
-        target_metadata=target_metadata,
+        url=settings.DATABASE_ASYNC_URL if offline else None,
+        target_metadata=Base.metadata,
         compare_type=True,
         compare_server_default=True,
         render_as_batch=True,
+        render_item=render_item,
+        literal_binds=offline,
+        dialect_opts={"paramstyle": "named"} if offline else None,
     )
-
     with context.begin_transaction():
         context.run_migrations()
 
 
-def run_migrations_offline() -> None:
-    """在不建立数据库连接的情况下生成迁移 SQL。"""
-
-    context.configure(
-        url=settings.DATABASE_ASYNC_URL,
-        target_metadata=target_metadata,
-        compare_type=True,
-        compare_server_default=True,
-        literal_binds=True,
-        dialect_opts={"paramstyle": "named"},
-    )
-
-    with context.begin_transaction():
-        context.run_migrations()
-
-
-async def run_async_migrations() -> None:
-    """创建异步引擎并在线执行迁移。"""
-
-    connectable = async_engine_from_config(
-        config.get_section(config.config_ini_section, {}),
-        prefix="sqlalchemy.",
-        poolclass=pool.NullPool,
-    )
-
+async def run_online() -> None:
+    engine = create_async_engine(settings.DATABASE_ASYNC_URL, poolclass=pool.NullPool)
     try:
-        async with connectable.connect() as connection:
-            await connection.run_sync(do_run_migrations)
+        async with engine.connect() as connection:
+            await connection.run_sync(run_migrations)
     finally:
-        await connectable.dispose()
-
-
-def run_migrations_online() -> None:
-    """通过新的事件循环运行异步在线迁移。"""
-
-    asyncio.run(run_async_migrations())
+        await engine.dispose()
 
 
 if context.is_offline_mode():
-    run_migrations_offline()
+    run_migrations()
 else:
-    run_migrations_online()
+    asyncio.run(run_online())

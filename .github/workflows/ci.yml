@@ -16,67 +16,26 @@ concurrency:
 
 jobs:
   quality:
-    name: Python 3.14
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install uv and Python
-        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
-        with:
-          python-version: "3.14"
-          enable-cache: true
-
-      - name: Sync dependencies
-        run: uv sync
-
-      - name: Lint
-        run: uv run ruff check .
-
-      - name: Check formatting
-        run: uv run ruff format --check .
-
-      - name: Type check
-        run: uv run pyright
-
-      - name: Test
-        run: uv run pytest -q
-
-      - name: Check SQLite migrations
-        env:
-          DATABASE_ASYNC_URL: sqlite+aiosqlite:////tmp/fastapi-template-ci.db
-          ENVIRONMENT: TESTING
-          SENTRY_DSN: ""
-        run: |
-          uv run alembic upgrade head
-          uv run alembic check
-
-  postgres:
-    name: PostgreSQL 18
+    name: Python 3.14 / SQLite / PostgreSQL 18
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
       postgres:
         image: postgres:18-alpine
         env:
-          POSTGRES_DB: app
+          POSTGRES_DB: app_test
           POSTGRES_USER: app
           POSTGRES_PASSWORD: app
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U app -d app"
+          --health-cmd "pg_isready -U app -d app_test"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
 
     env:
-      DATABASE_ASYNC_URL: postgresql+asyncpg://app:app@localhost:5432/app
+      DATABASE_ASYNC_URL: postgresql+asyncpg://app:app@localhost:5432/app_test
       ENVIRONMENT: TESTING
       SENTRY_DSN: ""
 
@@ -92,16 +51,33 @@ jobs:
           python-version: "3.14"
           enable-cache: true
 
+      - name: Resolve latest compatible dependencies for the weekly check
+        if: github.event_name == 'schedule'
+        run: uv lock --upgrade
+
       - name: Sync dependencies
-        run: uv sync
+        run: uv sync --locked
 
-      - name: Test database behavior
+      - name: Lint
+        run: uv run --locked ruff check .
+
+      - name: Check formatting
+        run: uv run --locked ruff format --check .
+
+      - name: Type check
+        run: uv run --locked pyright
+
+      - name: Check SQLite migrations
         env:
-          TEST_POSTGRES_URL: postgresql+asyncpg://app:app@localhost:5432/app
-        run: uv run pytest -q tests/test_database.py
+          DATABASE_ASYNC_URL: sqlite+aiosqlite:////tmp/fastapi-template-ci.db
+        run: |
+          uv run --locked alembic upgrade head
+          uv run --locked alembic check
 
-      - name: Apply migrations
-        run: uv run alembic upgrade head
+      - name: Check PostgreSQL migrations
+        run: |
+          uv run --locked alembic upgrade head
+          uv run --locked alembic check
 
-      - name: Check model and migration consistency
-        run: uv run alembic check
+      - name: Run all tests with both backends
+        run: TEST_POSTGRES_URL="$DATABASE_ASYNC_URL" uv run --locked pytest -q

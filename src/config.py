@@ -1,19 +1,11 @@
-"""应用运行时配置。
-
-配置值按 Pydantic Settings 的优先级从环境变量和项目根目录的 ``.env`` 文件加载，
-并在应用启动前完成格式、部署和安全边界校验。
-"""
+"""从环境变量和工作目录的 .env 加载应用配置。"""
 
 import re
 from typing import Self
 
-from pydantic import (
-    AnyHttpUrl,
-    Field,
-    field_validator,
-    model_validator,
-)
+from pydantic import AnyHttpUrl, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sentry_sdk.utils import Dsn
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
@@ -21,8 +13,6 @@ from src.constants import Environment
 
 
 class CustomBaseSettings(BaseSettings):
-    """应用设置模型的共享基础配置。"""
-
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -33,22 +23,7 @@ class CustomBaseSettings(BaseSettings):
 
 
 class Config(CustomBaseSettings):
-    """应用级配置模型。
-
-    Attributes:
-        DATABASE_ASYNC_URL: 供应用和异步迁移工具使用的异步数据库连接地址。
-        DATABASE_POOL_SIZE: 连接池常驻连接数，不包含 SQLAlchemy 的临时溢出连接。
-        DATABASE_POOL_TTL: 连接回收时间，单位为秒。
-        DATABASE_POOL_PRE_PING: 是否在取出连接前检查连接可用性。
-        ENVIRONMENT: 当前运行环境。
-        SENTRY_DSN: 可选的 Sentry 数据源地址。
-        CORS_ORIGINS: 允许跨域访问的明确 Origin 序列。
-        CORS_ORIGINS_REGEX: 仅用于非部署环境的跨域 Origin 正则表达式。
-        CORS_HEADERS: 允许浏览器跨域发送的请求头序列。
-        CORS_ALLOW_CREDENTIALS: 是否允许浏览器携带 Cookie 等凭据。
-        APP_VERSION: OpenAPI 展示的应用版本号。
-        ROOT_PATH: 反向代理剥离的应用挂载前缀。
-    """
+    """应用配置。字段说明和示例见 .env.example。"""
 
     # SQLAlchemy 地址不是 HTTP URL；保留原始路径，尤其是 SQLite 的相对路径和文件名。
     DATABASE_ASYNC_URL: str = Field(repr=False)
@@ -57,16 +32,11 @@ class Config(CustomBaseSettings):
     DATABASE_POOL_PRE_PING: bool = True
 
     ENVIRONMENT: Environment
-
     SENTRY_DSN: AnyHttpUrl | None = Field(default=None, repr=False)
 
     CORS_ORIGINS: tuple[str, ...] = ()
     CORS_ORIGINS_REGEX: str | None = None
-    CORS_HEADERS: tuple[str, ...] = (
-        "Content-Type",
-        "Authorization",
-        "X-API-Key",
-    )
+    CORS_HEADERS: tuple[str, ...] = ("Content-Type", "Authorization", "X-API-Key")
     CORS_ALLOW_CREDENTIALS: bool = False
 
     APP_VERSION: str = Field(default="0.1.0", min_length=1)
@@ -82,24 +52,24 @@ class Config(CustomBaseSettings):
         except ArgumentError, ValueError:
             raise ValueError("Invalid database URL") from None
 
-        if url.drivername not in {"postgresql+asyncpg", "sqlite+aiosqlite"}:
-            raise ValueError("Database driver must be postgresql+asyncpg or sqlite+aiosqlite")
-
-        if url.drivername == "sqlite+aiosqlite" and (
-            any(value is not None for value in (url.username, url.password, url.host, url.port))
-            or url.database in (None, "", ":memory:")
-            or "?" in database_url
-            or "#" in database_url
-        ):
-            raise ValueError(
-                "SQLite URL must reference a file without authority, query, or fragment"
-            )
-
         if url.drivername == "postgresql+asyncpg":
             if not url.host or any(char.isspace() for char in url.host):
                 raise ValueError("PostgreSQL URL must include a host")
             if url.port is not None and not 0 < url.port <= 65535:
                 raise ValueError("PostgreSQL port must be between 1 and 65535")
+        elif url.drivername == "sqlite+aiosqlite":
+            authority = (url.username, url.password, url.host, url.port)
+            if (
+                any(part is not None for part in authority)
+                or url.database in (None, "", ":memory:")
+                or "?" in database_url
+                or "#" in database_url
+            ):
+                raise ValueError(
+                    "SQLite URL must reference a file without authority, query, or fragment"
+                )
+        else:
+            raise ValueError("Database driver must be postgresql+asyncpg or sqlite+aiosqlite")
 
         return database_url
 
@@ -109,6 +79,18 @@ class Config(CustomBaseSettings):
         """显式空值关闭可选能力，不能回退到 .env 中的旧值。"""
 
         return None if value == "" else value
+
+    @field_validator("SENTRY_DSN")
+    @classmethod
+    def validate_sentry_dsn(cls, value: AnyHttpUrl | None) -> AnyHttpUrl | None:
+        """按 SDK 的规则解析公钥和项目编号，不初始化客户端或暴露原始值。"""
+
+        if value is not None:
+            try:
+                Dsn(str(value))
+            except ValueError:
+                raise ValueError("Invalid Sentry DSN") from None
+        return value
 
     @field_validator("CORS_ORIGINS")
     @classmethod
@@ -137,20 +119,11 @@ class Config(CustomBaseSettings):
 
     @model_validator(mode="after")
     def validate_runtime_config(self) -> Self:
-        """校验部署要求和跨字段安全约束。
-
-        Returns:
-            校验通过后的当前配置对象。
-
-        Raises:
-            ValueError: CORS 或正则配置不满足当前环境的安全要求时抛出。
-        """
-
-        if "*" in self.CORS_ORIGINS and self.CORS_ALLOW_CREDENTIALS:
-            raise ValueError("Wildcard CORS cannot be used with credentials")
-
-        if self.ENVIRONMENT.is_deployed and "*" in self.CORS_ORIGINS:
-            raise ValueError("Wildcard CORS is not allowed in deployed environments")
+        if "*" in self.CORS_ORIGINS:
+            if self.CORS_ALLOW_CREDENTIALS:
+                raise ValueError("Wildcard CORS cannot be used with credentials")
+            if self.ENVIRONMENT.is_deployed:
+                raise ValueError("Wildcard CORS is not allowed in deployed environments")
 
         if self.CORS_ORIGINS_REGEX:
             try:
