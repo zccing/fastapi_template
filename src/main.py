@@ -3,7 +3,6 @@
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
-import sentry_sdk
 from fastapi import APIRouter, FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
@@ -45,7 +44,7 @@ def _register_error(app: FastAPI, error: type[DomainError], status_code: int) ->
 
 
 def create_app(config: Config) -> FastAPI:
-    """按配置组装 HTTP 层。数据库引擎和 Sentry 仍由进程共享。"""
+    """按配置组装 HTTP 层。数据库引擎由进程共享。"""
     app = FastAPI(
         title="API",
         version=config.APP_VERSION,
@@ -68,8 +67,5 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(probes)
     return app
 
-
-if settings.SENTRY_DSN:
-    sentry_sdk.init(dsn=str(settings.SENTRY_DSN), environment=settings.ENVIRONMENT.value)
 
 app = create_app(settings)

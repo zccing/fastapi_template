@@ -8,7 +8,6 @@ dependencies = [
     "aiosqlite>=0.21.0",
     "alembic>=1.16.0",
     "fastapi>=0.140.13",
-    "sentry-sdk>=2.5.1",
     "asyncpg>=0.29.0",
     "pydantic>=2.13.4",
     "pydantic-settings>=2.14.2",

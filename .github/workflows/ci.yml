@@ -37,7 +37,6 @@ jobs:
     env:
       DATABASE_ASYNC_URL: postgresql+asyncpg://app:app@localhost:5432/app_test
       ENVIRONMENT: TESTING
-      SENTRY_DSN: ""
 
     steps:
       - name: Checkout repository

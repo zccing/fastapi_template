@@ -52,23 +52,6 @@ def test_config_rejects_invalid_cors(
         )
 
 
-def test_sentry_dsn_is_optional_and_validated() -> None:
-    assert settings.SENTRY_DSN is None
-
-    dsn = "https://public@example.ingest.sentry.io/1"
-    assert str(Config.model_validate({"SENTRY_DSN": dsn}).SENTRY_DSN) == dsn
-
-
-@pytest.mark.parametrize(
-    "dsn",
-    ("https://example.invalid/1", "https://example-key@example.invalid/project-id"),
-)
-def test_invalid_sentry_dsn_fails_before_sdk_initialization(dsn: str) -> None:
-    with pytest.raises(ValidationError, match="SENTRY_DSN") as exc:
-        Config.model_validate({"SENTRY_DSN": dsn})
-    assert "example-key" not in str(exc.value)
-
-
 @pytest.mark.parametrize(
     "root_path", ("v1", "/v1/", "/v1//items", "/v 1", "/gateway?x", "/a#b", "/a\\b", "/a/..")
 )
@@ -126,16 +109,12 @@ def test_config_errors_hide_database_credentials() -> None:
     assert "pw123" not in str(exc_info.value)
 
 
-def test_config_repr_hides_connection_secrets() -> None:
+def test_config_repr_hides_database_credentials() -> None:
     config = Config.model_validate(
-        {
-            "DATABASE_ASYNC_URL": "postgresql+asyncpg://user:example-only@localhost/app",
-            "SENTRY_DSN": "https://example-key@example.invalid/1",
-        }
+        {"DATABASE_ASYNC_URL": "postgresql+asyncpg://user:example-only@localhost/app"}
     )
 
     assert "example-only" not in repr(config)
-    assert "example-key" not in repr(config)
 
 
 def test_database_pool_ttl_must_be_positive() -> None:
@@ -210,17 +189,14 @@ def test_empty_environment_values_override_dotenv(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     (tmp_path / ".env").write_text(
-        "SENTRY_DSN=https://public@example.invalid/1\n"
-        "ROOT_PATH=/local-only\n"
-        "CORS_ORIGINS_REGEX=^https://local.invalid$\n",
+        "ROOT_PATH=/local-only\nCORS_ORIGINS_REGEX=^https://local.invalid$\n",
         encoding="utf-8",
     )
-    for field in ("SENTRY_DSN", "ROOT_PATH", "CORS_ORIGINS_REGEX"):
+    for field in ("ROOT_PATH", "CORS_ORIGINS_REGEX"):
         monkeypatch.setenv(field, "")
 
     config = Config(_env_file=tmp_path / ".env")  # pyright: ignore[reportCallIssue]
 
-    assert config.SENTRY_DSN is None
     assert config.ROOT_PATH == ""
     assert config.CORS_ORIGINS_REGEX is None
 

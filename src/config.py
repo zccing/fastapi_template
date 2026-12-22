@@ -5,7 +5,6 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AnyHttpUrl, BaseModel, Field, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sentry_sdk.utils import Dsn
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 
@@ -46,7 +45,6 @@ class Config(CustomBaseSettings):
     DATABASE_POOL_PRE_PING: bool = True
 
     ENVIRONMENT: Environment
-    SENTRY_DSN: AnyHttpUrl | None = Field(default=None, repr=False)
 
     CORS_ORIGINS: tuple[str, ...] = ()
     CORS_ORIGINS_REGEX: str | None = None
@@ -105,24 +103,12 @@ class Config(CustomBaseSettings):
 
         return database_url
 
-    @field_validator("SENTRY_DSN", "CORS_ORIGINS_REGEX", mode="before")
+    @field_validator("CORS_ORIGINS_REGEX", mode="before")
     @classmethod
-    def empty_optional_setting(cls, value: object) -> object:
-        """显式空值关闭可选能力，不能回退到 .env 中的旧值。"""
+    def normalize_cors_origins_regex(cls, value: object) -> object:
+        """显式空值关闭正则匹配，不能回退到 .env 中的旧值。"""
 
         return None if value == "" else value
-
-    @field_validator("SENTRY_DSN")
-    @classmethod
-    def validate_sentry_dsn(cls, value: AnyHttpUrl | None) -> AnyHttpUrl | None:
-        """按 SDK 的规则解析公钥和项目编号，不初始化客户端或暴露原始值。"""
-
-        if value is not None:
-            try:
-                Dsn(str(value))
-            except ValueError:
-                raise ValueError("Invalid Sentry DSN") from None
-        return value
 
     @field_validator("CORS_ORIGINS")
     @classmethod

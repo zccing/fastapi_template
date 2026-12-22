@@ -6,7 +6,7 @@
 
 ## 应用与配置
 
-- 在 [`create_app(config)`](src/main.py) 注册路由。参数只影响 HTTP 层，Engine 和 Sentry 由进程共享。模型和迁移独立于应用入口。只保留 `/ready` 探针。
+- 在 [`create_app(config)`](src/main.py) 注册路由。参数只影响 HTTP 层，数据库引擎由进程共享。模型和迁移独立于应用入口。只保留 `/ready` 探针。
 - 领域异常继承[公共分类](src/exceptions.py)，定义稳定的 `CODE` 和可公开的 `DETAIL`。Service 直接抛出，`create_app()` 映射状态码，路由用 `ErrorResponse` 声明错误响应。
 - 配置继承 [`CustomBaseSettings`](src/config.py)，验证错误隐藏输入，`repr` 隐藏敏感字段。`model_dump()` 和 `ValidationError.errors()` 的结果脱敏后才能记录。
 - 新增 `Config` 字段时同步更新 [`.env.example`](.env.example) 和 [`TEST_ENVIRONMENT`](tests/conftest.py)，保留字段集合检查。

@@ -21,7 +21,6 @@ TEST_ENVIRONMENT: Final[dict[str, str]] = {
     "DATABASE_POOL_TTL": "1200",
     "DATABASE_POOL_PRE_PING": "true",
     "ENVIRONMENT": "TESTING",
-    "SENTRY_DSN": "",
     "CORS_ORIGINS": '["http://localhost:3000"]',
     "CORS_ORIGINS_REGEX": "",
     "CORS_HEADERS": '["Content-Type", "Authorization", "X-API-Key"]',
